@@ -1,0 +1,340 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Crop Staking Sheets</title>
+  <style>
+    body { 
+      font-family: Arial, sans-serif; 
+      margin: 20px; 
+      background: #f5f5f5;
+    }
+    .container {
+      display: flex;
+      gap: 20px;
+      max-width: 1400px;
+    }
+    .preview-panel {
+      background: white;
+      padding: 20px;
+      border-radius: 8px;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    }
+    .form-panel {
+      background: white;
+      padding: 20px;
+      border-radius: 8px;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+      min-width: 300px;
+    }
+    #viewer-wrap { 
+      position: relative; 
+      border: 2px solid #ddd; 
+      display: inline-block;
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    #pdf-canvas { 
+      background: #fff;
+      display: block;
+    }
+    #overlay { 
+      position: absolute; 
+      top: 0; 
+      left: 0; 
+      cursor: crosshair;
+    }
+    #rubberband { 
+      position: absolute; 
+      border: 2px dashed #1976d2; 
+      background: rgba(25,118,210,0.15); 
+      display: none;
+      pointer-events: none;
+    }
+    .page-controls {
+      margin: 15px 0;
+      padding: 10px;
+      background: #f8f9fa;
+      border-radius: 4px;
+    }
+    .form-group {
+      margin-bottom: 15px;
+    }
+    label {
+      display: block;
+      font-weight: 600;
+      margin-bottom: 5px;
+      color: #333;
+    }
+    input[type="file"], input[type="number"] {
+      width: 100%;
+      padding: 8px;
+      border: 1px solid #ddd;
+      border-radius: 4px;
+    }
+    input[type="number"] {
+      width: 80px;
+      display: inline-block;
+    }
+    button {
+      padding: 8px 16px;
+      background: #1976d2;
+      color: white;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 14px;
+    }
+    button:hover {
+      background: #1565c0;
+    }
+    button:disabled {
+      background: #ccc;
+      cursor: not-allowed;
+    }
+    .crop-coords {
+      background: #e3f2fd;
+      padding: 10px;
+      border-radius: 4px;
+      font-size: 12px;
+      margin: 10px 0;
+    }
+    .hint {
+      color: #666;
+      font-size: 12px;
+      margin-top: 5px;
+    }
+    h2 {
+      color: #333;
+      margin-bottom: 10px;
+    }
+  </style>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+</head>
+<body>
+  <h2>✂️ Crop Staking Sheets</h2>
+  <p>Choose the staking PDF, select a page, draw a crop window, then submit with your Roads CSV.</p>
+
+  <div class="container">
+    <!-- Left Panel: PDF Preview -->
+    <div class="preview-panel">
+      <div class="form-group">
+        <label>Choose Staking PDF (for preview):</label>
+        <input id="pdfFile" type="file" accept="application/pdf">
+        <div class="hint">Upload your PDF to preview and select crop area</div>
+      </div>
+
+      <div class="page-controls">
+        <label>Select Page to Crop:</label>
+        <input id="pageNumber" type="number" value="1" min="1">
+        <button type="button" id="goToPage">Go to Page</button>
+        <span id="pageCount"></span>
+      </div>
+
+      <div id="viewer-wrap">
+        <canvas id="pdf-canvas"></canvas>
+        <canvas id="overlay"></canvas>
+        <div id="rubberband"></div>
+      </div>
+      
+      <div class="hint" style="margin-top: 10px;">
+        📌 <strong>Tip:</strong> Click and drag to draw a crop rectangle. You can redraw to adjust.
+      </div>
+    </div>
+
+    <!-- Right Panel: Form -->
+    <div class="form-panel">
+      <form method="POST" action="/" enctype="multipart/form-data">
+        <div class="form-group">
+          <label>Upload Staking PDF (for server):</label>
+          <input name="staking_pdf" type="file" accept="application/pdf" required>
+          <div class="hint">Same PDF file for processing</div>
+        </div>
+
+        <div class="form-group">
+          <label>Upload Roads CSV:</label>
+          <input name="roads_csv" type="file" accept=".csv" required>
+          <div class="hint">CSV with road_name, jurisdiction, page_numbers, total_footage</div>
+        </div>
+
+        <!-- Crop coordinates (hidden, filled by JavaScript) -->
+        <div class="crop-coords">
+          <strong>Crop Coordinates (PDF Points):</strong><br>
+          X1: <span id="display_x1">-</span> | 
+          Y1: <span id="display_y1">-</span> | 
+          X2: <span id="display_x2">-</span> | 
+          Y2: <span id="display_y2">-</span>
+        </div>
+
+        <input type="hidden" id="crop_x1" name="crop_x1">
+        <input type="hidden" id="crop_y1" name="crop_y1">
+        <input type="hidden" id="crop_x2" name="crop_x2">
+        <input type="hidden" id="crop_y2" name="crop_y2">
+
+        <div class="form-group">
+          <label>
+            <input type="checkbox" name="apply_letter" checked style="width: auto; margin-right: 8px;">
+            Scale output to 8.5×11 and compress PDFs
+          </label>
+        </div>
+
+        <button type="submit" id="submitBtn" disabled>🚀 Generate ZIP</button>
+        <div class="hint">Submit button enabled after drawing crop area</div>
+      </form>
+
+      <div style="margin-top: 20px; padding-top: 20px; border-top: 1px solid #eee;">
+        <a href="/" style="color: #1976d2; text-decoration: none;">← Back to Main Upload Form</a>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const pdfjsLib = window['pdfjsLib'];
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    const pdfInput = document.getElementById('pdfFile');
+    const pdfCanvas = document.getElementById('pdf-canvas');
+    const overlay = document.getElementById('overlay');
+    const rubber = document.getElementById('rubberband');
+    const submitBtn = document.getElementById('submitBtn');
+
+    let pdfDoc = null;
+    let scale = 0.8; // SMALLER SCALE FOR EASIER VIEWING
+    let viewport = null;
+    let currentPage = 1;
+    let startX = 0, startY = 0, isDragging = false;
+
+    function updateCropDisplay(x1, y1, x2, y2) {
+      document.getElementById('display_x1').textContent = x1;
+      document.getElementById('display_y1').textContent = y1;
+      document.getElementById('display_x2').textContent = x2;
+      document.getElementById('display_y2').textContent = y2;
+    }
+
+    function renderPage(num) {
+      if (!pdfDoc) return;
+      pdfDoc.getPage(num).then(page => {
+        viewport = page.getViewport({ scale });
+        pdfCanvas.width = viewport.width;
+        pdfCanvas.height = viewport.height;
+        overlay.width = viewport.width;
+        overlay.height = viewport.height;
+
+        // Sync overlay positioning
+        overlay.style.width = viewport.width + 'px';
+        overlay.style.height = viewport.height + 'px';
+
+        const ctx = pdfCanvas.getContext('2d');
+        const renderTask = page.render({ canvasContext: ctx, viewport });
+        renderTask.promise.then(() => {
+          document.getElementById('pageCount').textContent = 
+            `(showing page ${num} of ${pdfDoc.numPages})`;
+        });
+      }).catch(err => {
+        console.error('Error rendering page:', err);
+      });
+    }
+
+    pdfInput.addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      
+      try {
+        const buf = await file.arrayBuffer();
+        const loadingTask = pdfjsLib.getDocument({ data: buf });
+        pdfDoc = await loadingTask.promise;
+        currentPage = 1;
+        document.getElementById('pageNumber').value = 1;
+        document.getElementById('pageNumber').max = pdfDoc.numPages;
+        renderPage(currentPage);
+      } catch (err) {
+        console.error('Error loading PDF:', err);
+        alert('Failed to load PDF. Please check the file.');
+      }
+    });
+
+    // Page navigation
+    document.getElementById('goToPage').addEventListener('click', () => {
+      const pageNum = parseInt(document.getElementById('pageNumber').value);
+      if (pageNum >= 1 && pageNum <= pdfDoc.numPages) {
+        currentPage = pageNum;
+        renderPage(currentPage);
+        // Clear previous crop selection when changing pages
+        rubber.style.display = 'none';
+      } else {
+        alert(`Please enter a page number between 1 and ${pdfDoc.numPages}`);
+      }
+    });
+
+    // Rectangle drawing events
+    overlay.addEventListener('mousedown', (e) => {
+      if (!viewport) return;
+      
+      const rect = overlay.getBoundingClientRect();
+      startX = e.clientX - rect.left;
+      startY = e.clientY - rect.top;
+      isDragging = true;
+      
+      rubber.style.display = 'block';
+      rubber.style.left = startX + 'px';
+      rubber.style.top = startY + 'px';
+      rubber.style.width = '0px';
+      rubber.style.height = '0px';
+    });
+
+    overlay.addEventListener('mousemove', (e) => {
+      if (!isDragging || !viewport) return;
+      
+      const rect = overlay.getBoundingClientRect();
+      const currX = e.clientX - rect.left;
+      const currY = e.clientY - rect.top;
+      
+      const x = Math.min(currX, startX);
+      const y = Math.min(currY, startY);
+      const w = Math.abs(currX - startX);
+      const h = Math.abs(currY - startY);
+      
+      rubber.style.left = x + 'px';
+      rubber.style.top = y + 'px';
+      rubber.style.width = w + 'px';
+      rubber.style.height = h + 'px';
+    });
+
+    overlay.addEventListener('mouseup', (e) => {
+      if (!isDragging || !viewport) return;
+      isDragging = false;
+      
+      const rect = overlay.getBoundingClientRect();
+      const endX = e.clientX - rect.left;
+      const endY = e.clientY - rect.top;
+      
+      const x = Math.min(endX, startX);
+      const y = Math.min(endY, startY);
+      const w = Math.abs(endX - startX);
+      const h = Math.abs(endY - startY);
+
+      // Convert canvas coordinates to PDF points
+      // Canvas: top-left origin, PDF: bottom-left origin
+      const pdfX1 = (x / scale).toFixed(2);
+      const pdfY1 = ((viewport.height - y - h) / scale).toFixed(2);
+      const pdfX2 = ((x + w) / scale).toFixed(2);
+      const pdfY2 = ((viewport.height - y) / scale).toFixed(2);
+
+      // Fill hidden form fields
+      document.getElementById('crop_x1').value = pdfX1;
+      document.getElementById('crop_y1').value = pdfY1;
+      document.getElementById('crop_x2').value = pdfX2;
+      document.getElementById('crop_y2').value = pdfY2;
+
+      // Update display
+      updateCropDisplay(pdfX1, pdfY1, pdfX2, pdfY2);
+
+      // Enable submit button
+      submitBtn.disabled = false;
+    });
+
+    // Prevent context menu on right-click
+    overlay.addEventListener('contextmenu', (e) => e.preventDefault());
+  </script>
+</body>
+</html>
